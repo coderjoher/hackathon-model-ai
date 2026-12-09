@@ -1,0 +1,261 @@
+{
+  "best_model": "RandomForest (balanced)",
+  "threshold": 0.36,
+  "n_train_raw": 615,
+  "n_train_clean": 600,
+  "fraud_rate": 0.15,
+  "n_test": 120,
+  "n_test_flagged": 17,
+  "results": {
+    "LogReg (class_weight=balanced)": {
+      "cv": {
+        "threshold": 0.36,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 72,
+        "fp": 0,
+        "tn": 408,
+        "fn": 0
+      },
+      "holdout": {
+        "threshold": 0.36,
+        "f1": 0.972972972972973,
+        "precision": 0.9473684210526315,
+        "recall": 1.0,
+        "accuracy": 0.9916666666666667,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 18,
+        "fp": 1,
+        "tn": 101,
+        "fn": 0
+      }
+    },
+    "LogReg + SMOTE": {
+      "cv": {
+        "threshold": 0.29,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 72,
+        "fp": 0,
+        "tn": 408,
+        "fn": 0
+      },
+      "holdout": {
+        "threshold": 0.29,
+        "f1": 0.972972972972973,
+        "precision": 0.9473684210526315,
+        "recall": 1.0,
+        "accuracy": 0.9916666666666667,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 18,
+        "fp": 1,
+        "tn": 101,
+        "fn": 0
+      }
+    },
+    "RandomForest (balanced)": {
+      "cv": {
+        "threshold": 0.36,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 72,
+        "fp": 0,
+        "tn": 408,
+        "fn": 0
+      },
+      "holdout": {
+        "threshold": 0.36,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0000000000000002,
+        "tp": 18,
+        "fp": 0,
+        "tn": 102,
+        "fn": 0
+      }
+    },
+    "RandomForest + SMOTE": {
+      "cv": {
+        "threshold": 0.33,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 72,
+        "fp": 0,
+        "tn": 408,
+        "fn": 0
+      },
+      "holdout": {
+        "threshold": 0.33,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0000000000000002,
+        "tp": 18,
+        "fp": 0,
+        "tn": 102,
+        "fn": 0
+      }
+    },
+    "XGBoost (scale_pos_weight)": {
+      "cv": {
+        "threshold": 0.22,
+        "f1": 0.993103448275862,
+        "precision": 0.9863013698630136,
+        "recall": 1.0,
+        "accuracy": 0.9979166666666667,
+        "roc_auc": 0.9999659586056644,
+        "pr_auc": 0.9998097412480974,
+        "tp": 72,
+        "fp": 1,
+        "tn": 407,
+        "fn": 0
+      },
+      "holdout": {
+        "threshold": 0.22,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 18,
+        "fp": 0,
+        "tn": 102,
+        "fn": 0
+      }
+    },
+    "LightGBM (balanced)": {
+      "cv": {
+        "threshold": 0.5,
+        "f1": 0.993006993006993,
+        "precision": 1.0,
+        "recall": 0.9861111111111112,
+        "accuracy": 0.9979166666666667,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0,
+        "tp": 71,
+        "fp": 0,
+        "tn": 408,
+        "fn": 1
+      },
+      "holdout": {
+        "threshold": 0.5,
+        "f1": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "accuracy": 1.0,
+        "roc_auc": 1.0,
+        "pr_auc": 1.0000000000000002,
+        "tp": 18,
+        "fp": 0,
+        "tn": 102,
+        "fn": 0
+      }
+    }
+  },
+  "feature_importance": [
+    [
+      "num__Log_Distance",
+      0.20349915791623432
+    ],
+    [
+      "num__Distance_From_Home_km",
+      0.2006312388651051
+    ],
+    [
+      "num__Tx_Count_Last_1H",
+      0.17763931932241608
+    ],
+    [
+      "num__Log_Amount",
+      0.09210281619166208
+    ],
+    [
+      "num__Is_New_Account",
+      0.08509890166829519
+    ],
+    [
+      "num__Amount_IQD",
+      0.08508149093937971
+    ],
+    [
+      "num__Account_Age_Days",
+      0.08120651925498654
+    ],
+    [
+      "num__Is_Foreign_IP",
+      0.02566483157664287
+    ],
+    [
+      "num__Hour_of_Day",
+      0.02312942251471153
+    ],
+    [
+      "num__Is_Night",
+      0.011443531743768201
+    ],
+    [
+      "num__Distance_Was_Invalid",
+      0.002170162349399694
+    ],
+    [
+      "cat__Merchant_Category_Electronics",
+      0.0020210569324923652
+    ],
+    [
+      "cat__Merchant_Category_Travel_Booking",
+      0.0011084551801706104
+    ],
+    [
+      "cat__Device_Type_Web_Browser",
+      0.0009341666095447212
+    ],
+    [
+      "cat__Payment_Method_ZainCash",
+      0.0009210051479201709
+    ],
+    [
+      "cat__Merchant_Category_Fuel_Station",
+      0.0007974311949714532
+    ],
+    [
+      "cat__Device_Type_Android",
+      0.000767231457701326
+    ],
+    [
+      "cat__City_Baghdad",
+      0.0005068586782506267
+    ],
+    [
+      "cat__Payment_Method_MasterCard_Rafidain",
+      0.0005065664785751083
+    ],
+    [
+      "cat__Merchant_Category_Online_Shopping",
+      0.0004760678087760629
+    ]
+  ]
+}
