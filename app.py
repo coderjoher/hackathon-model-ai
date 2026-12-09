@@ -6,7 +6,9 @@ src/fraud_core.py, so inference applies exactly the same transformations as trai
 """
 from __future__ import annotations
 
+import html
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -22,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from fraud_core import (  # noqa: E402
-    BOUNDS, CITIES, DEVICES, ID_COL, MERCHANTS, PAYMENTS, RAW_FEATURES, TARGET, clean,
+    BOUNDS, CITIES, CITY_MAP, DEVICES, ID_COL, MERCHANTS, PAYMENTS, RAW_FEATURES, TARGET, clean,
 )
 
 MODEL_PATH = ROOT / "models" / "fraud_model.joblib"
@@ -30,8 +32,7 @@ METRICS_PATH = ROOT / "reports" / "metrics.json"
 TRAIN_PATH = ROOT / "data" / "iraq_fraud_train.csv"
 TEST_PATH = ROOT / "data" / "iraq_fraud_test.csv"
 
-GREEN, RED, CYAN, AMBER, MUTED = "#22c55e", "#ef4444", "#22d3ee", "#f59e0b", "#94a3b8"
-PLOT_BG = "rgba(0,0,0,0)"
+ACCENT, GREEN, RED, AMBER = "#5b5bf7", "#22c55e", "#ef4444", "#f59e0b"
 
 CITY_AR = {"Baghdad": "بغداد", "Basra": "البصرة", "Erbil": "أربيل", "Najaf": "النجف",
            "Karbala": "كربلاء", "Nineveh": "نينوى", "Sulaymaniyah": "السليمانية"}
@@ -46,54 +47,175 @@ DEVICE_AR = {"Android": "أندرويد", "iOS": "آيفون", "POS_Terminal": "
 st.set_page_config(page_title="Iraq FinTech Fraud Shield", page_icon="🛡️", layout="wide",
                    initial_sidebar_state="collapsed")
 
-# --------------------------------------------------------------------------- styling
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap');
-.block-container {padding-top: 1.6rem; max-width: 1400px;}
-.ar {font-family: 'Cairo', sans-serif; direction: rtl; unicode-bidi: isolate; color: #94a3b8;}
-.hero {
-  background: radial-gradient(1200px 300px at 0% 0%, rgba(34,211,238,.22), transparent 60%),
-              radial-gradient(900px 300px at 100% 100%, rgba(168,85,247,.20), transparent 60%),
-              linear-gradient(135deg, #0f172a 0%, #111827 100%);
-  border: 1px solid rgba(34,211,238,.25); border-radius: 18px; padding: 22px 28px; margin-bottom: 14px;
-  box-shadow: 0 0 40px rgba(34,211,238,.08);
+# --------------------------------------------------------------------------- theme
+st.session_state.setdefault("dark", True)
+DARK = bool(st.session_state["dark"])
+PALETTE = {
+    True: dict(outer="#141415", bg="#1c1c1e", card="#262628", card2="#2c2c2e", hover="#323234",
+               border="#3a3a3c", text="#f2f2f3", muted="#9a9aa0", faint="#6e6e73",
+               chip="#2f2f32", accent_soft="rgba(91,91,247,.18)", shadow="0 24px 60px rgba(0,0,0,.45)"),
+    False: dict(outer="#ececee", bg="#f7f7f8", card="#ffffff", card2="#ffffff", hover="#f0f0f2",
+                border="#e5e5e7", text="#1c1c1e", muted="#6b6b72", faint="#9a9aa0",
+                chip="#f0f0f2", accent_soft="rgba(91,91,247,.10)", shadow="0 24px 60px rgba(0,0,0,.08)"),
 }
-.hero h1 {margin: 0; font-size: 2.1rem; background: linear-gradient(90deg,#22d3ee,#a78bfa);
-  -webkit-background-clip: text; -webkit-text-fill-color: transparent;}
-.hero p {margin: 4px 0 0 0; color: #cbd5e1;}
-.pill {display:inline-block; padding:2px 10px; border-radius:999px; font-size:.75rem;
-  border:1px solid rgba(34,211,238,.4); color:#67e8f9; margin-right:6px; margin-top:8px;}
-.kpi {background: linear-gradient(160deg,#131c31,#0f172a); border:1px solid #1e293b; border-radius:14px;
-  padding:14px 16px; height: 100%;}
-.kpi .label {color:#94a3b8; font-size:.78rem; text-transform:uppercase; letter-spacing:.06em;}
-.kpi .value {font-size:1.6rem; font-weight:700; color:#f8fafc; margin-top:2px;}
-.kpi .sub {color:#64748b; font-size:.78rem;}
-.terminal {background: linear-gradient(180deg,#0f172a,#0b1120); border:1px solid #1e293b; border-radius:18px;
-  padding: 6px 18px 2px 18px; box-shadow: inset 0 1px 0 rgba(255,255,255,.04);}
-.terminal-head {display:flex; justify-content:space-between; align-items:center; color:#94a3b8;
-  font-size:.8rem; padding:8px 0 4px 0; border-bottom:1px dashed #1e293b; margin-bottom:6px;}
-.dots span {display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px;}
-@keyframes pop {0% {transform: scale(.85); opacity:0;} 60% {transform: scale(1.03); opacity:1;} 100% {transform: scale(1);}}
-@keyframes pulseRed {0%,100% {box-shadow: 0 0 0 0 rgba(239,68,68,.55);} 50% {box-shadow: 0 0 34px 6px rgba(239,68,68,.35);}}
-@keyframes pulseGreen {0%,100% {box-shadow: 0 0 0 0 rgba(34,197,94,.45);} 50% {box-shadow: 0 0 30px 4px rgba(34,197,94,.30);}}
-.verdict {border-radius:18px; padding:22px 24px; animation: pop .55s ease-out; text-align:center;}
-.verdict.block {background: linear-gradient(135deg, rgba(127,29,29,.85), rgba(69,10,10,.9));
-  border:1px solid #ef4444; animation: pop .55s ease-out, pulseRed 1.8s ease-in-out infinite;}
-.verdict.ok {background: linear-gradient(135deg, rgba(20,83,45,.85), rgba(5,46,22,.9));
-  border:1px solid #22c55e; animation: pop .55s ease-out, pulseGreen 2.4s ease-in-out infinite;}
-.verdict .big {font-size:2.2rem; font-weight:800; letter-spacing:.04em;}
-.verdict .ar-big {font-family:'Cairo',sans-serif; font-size:1.35rem; direction:rtl;}
-.verdict .meta {color:#e2e8f0; opacity:.8; font-size:.85rem; margin-top:6px;}
-.reason {border-left:4px solid; border-radius:10px; padding:8px 12px; margin:6px 0; background:#111a2e;}
-.reason.high {border-color:#ef4444;} .reason.med {border-color:#f59e0b;} .reason.info {border-color:#22d3ee;}
-.reason.good {border-color:#22c55e;}
-.counter {text-align:center; border-radius:14px; padding:12px; border:1px solid #1e293b; background:#0f172a;}
-.counter .n {font-size:2rem; font-weight:800;} .counter .l {color:#94a3b8; font-size:.8rem;}
-div[data-testid="stTabs"] button p {font-size: 1rem; font-weight: 600;}
-footer {visibility: hidden;}
-</style>
-""", unsafe_allow_html=True)
+P = PALETTE[DARK]
+css_vars = ";".join(f"--{k.replace('_', '-')}:{v}" for k, v in P.items())
+
+st.markdown(f"""<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Cairo:wght@400;600&display=swap');
+:root {{{css_vars}; --accent:{ACCENT}; --red:{RED}; --green:{GREEN}; --amber:{AMBER};}}
+/* ---- chrome */
+#MainMenu, footer, header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"],
+[data-testid="stStatusWidget"] {{display:none !important;}}
+html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{background: var(--outer) !important; color: var(--text);}}
+.stApp :is(p, li, label, input, textarea, button, h1, h2, h3, h4, h5, h6, td, th, div, summary):not([data-testid="stIconMaterial"]) {{
+  font-family: 'Inter', -apple-system, system-ui, sans-serif;}}
+.block-container, [data-testid="stMainBlockContainer"] {{
+  max-width: 1180px; margin: 28px auto 40px auto; padding: 22px 34px 30px 34px !important;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 24px; box-shadow: var(--shadow);}}
+/* ---- text */
+.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6 {{color: var(--text); font-weight: 600; letter-spacing: -.01em;}}
+[data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li {{color: var(--text);}}
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {{color: var(--muted) !important;}}
+[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] {{color: var(--muted) !important; font-size: .82rem;}}
+label[data-baseweb="checkbox"] p, label[data-baseweb="radio"] p, [data-testid="stCheckbox"] p {{color: var(--text) !important;}}
+.ar {{font-family: 'Cairo', sans-serif !important; direction: rtl; unicode-bidi: isolate; color: var(--muted);}}
+.muted {{color: var(--muted); font-size: .85rem;}}
+/* ---- inputs */
+div[data-baseweb="input"], div[data-baseweb="base-input"], div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {{
+  background: var(--card2) !important; border-color: var(--border) !important; border-radius: 12px !important;}}
+div[data-baseweb="input"] input, div[data-baseweb="select"] div, div[data-baseweb="textarea"] textarea, .stApp input, .stApp textarea {{
+  color: var(--text) !important; -webkit-text-fill-color: var(--text) !important; background: transparent !important;}}
+div[data-baseweb="select"] svg, [data-testid="stNumberInput"] button svg {{fill: var(--muted) !important; color: var(--muted) !important;}}
+[data-testid="stNumberInput"] button {{background: var(--card2) !important; border-color: var(--border) !important;}}
+[data-testid="stNumberInput"] button:hover {{background: var(--hover) !important;}}
+div[data-baseweb="popover"] > div, div[data-baseweb="popover"] ul, ul[role="listbox"] {{background: var(--card) !important; border-radius: 12px;}}
+li[role="option"] {{background: var(--card) !important; color: var(--text) !important;}}
+li[role="option"]:hover, li[role="option"][aria-selected="true"] {{background: var(--hover) !important;}}
+[data-testid="stSliderThumbValue"], [data-testid="stSliderTickBarMin"], [data-testid="stSliderTickBarMax"] {{color: var(--muted) !important;}}
+[data-testid="stFileUploaderDropzone"] {{background: var(--card) !important; border: 1px dashed var(--border) !important; border-radius: 16px;}}
+[data-testid="stFileUploaderDropzone"] span, [data-testid="stFileUploaderDropzone"] small {{color: var(--muted) !important;}}
+/* ---- tabs */
+[data-testid="stTabs"] [data-baseweb="tab-list"] {{gap: 4px; background: transparent; border-bottom: 1px solid var(--border);}}
+[data-testid="stTabs"] button[data-baseweb="tab"] {{background: transparent; border-radius: 10px 10px 0 0; padding: 8px 14px;}}
+[data-testid="stTabs"] button[data-baseweb="tab"] p {{color: var(--muted); font-size: .9rem; font-weight: 500;}}
+[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p {{color: var(--text); font-weight: 600;}}
+[data-testid="stTabs"] button[data-baseweb="tab"]:hover {{background: var(--hover);}}
+[data-baseweb="tab-highlight"] {{background: var(--accent) !important; height: 2px;}}
+[data-baseweb="tab-border"] {{display: none;}}
+/* ---- buttons */
+.stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {{
+  border-radius: 999px !important; border: 1px solid var(--border) !important; background: var(--card) !important;
+  color: var(--text) !important; font-weight: 500; transition: all .15s ease;}}
+.stButton > button:hover, .stDownloadButton > button:hover {{background: var(--hover) !important; border-color: var(--accent) !important;}}
+.stApp button[kind^="primary"], [data-testid^="stBaseButton-primary"] {{
+  background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important;}}
+.stApp button[kind^="primary"] p, [data-testid^="stBaseButton-primary"] p {{color: #fff !important;}}
+.stApp button[kind^="primary"]:hover {{filter: brightness(1.08);}}
+.stButton > button p, .stDownloadButton > button p {{color: inherit;}}
+/* ---- containers */
+[data-testid="stForm"] {{background: var(--card); border: 1px solid var(--border) !important; border-radius: 20px; padding: 18px 20px;}}
+[data-testid="stExpander"] details {{background: var(--card); border: 1px solid var(--border) !important; border-radius: 16px;}}
+[data-testid="stExpander"] summary p {{color: var(--text) !important;}}
+[data-testid="stMetric"] {{background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 16px;}}
+[data-testid="stMetricLabel"] p {{color: var(--muted) !important;}}
+[data-testid="stMetricValue"] {{color: var(--text) !important;}}
+[data-testid="stAlertContainer"] p, [data-testid="stAlert"] p {{color: var(--text) !important;}}
+[data-testid="stAlertContainer"] {{border-radius: 14px;}}
+[data-testid="stToast"] {{background: var(--card) !important; color: var(--text) !important; border: 1px solid var(--border); border-radius: 14px;}}
+[data-testid="stToast"] p {{color: var(--text) !important;}}
+[data-testid="stPlotlyChart"] {{background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 6px;}}
+[data-testid="stDataFrame"] {{border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+  {'' if DARK else 'filter: invert(.94) hue-rotate(180deg);'}}}
+[data-testid="stProgress"] > div > div > div {{background: var(--border);}}
+/* ---- chat composer */
+[data-testid="stChatInput"] {{background: var(--card) !important; border: 1px solid var(--border) !important;
+  border-radius: 20px !important; box-shadow: 0 6px 24px rgba(0,0,0,.12); padding: 6px 6px 6px 10px;}}
+[data-testid="stChatInput"] > div {{background: transparent !important; border: none !important;}}
+[data-testid="stChatInputTextArea"] {{color: var(--text) !important; -webkit-text-fill-color: var(--text) !important;}}
+[data-testid="stChatInputTextArea"]::placeholder {{color: var(--faint) !important; -webkit-text-fill-color: var(--faint) !important;}}
+[data-testid="stChatInputSubmitButton"] {{background: var(--accent) !important; border-radius: 999px !important;
+  width: 34px; height: 34px; color: #fff !important;}}
+[data-testid="stChatInputSubmitButton"] svg {{fill: #fff !important; color: #fff !important;}}
+[data-testid="stChatInputSubmitButton"]:disabled {{opacity: .45;}}
+/* ---- custom components */
+.chip {{display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:999px; font-size:.76rem;
+  background: var(--chip); color: var(--text); border: 1px solid var(--border); margin: 2px 4px 2px 0; white-space: nowrap;}}
+.chip.accent {{background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 500;}}
+.chip.dim {{color: var(--faint);}}
+.chip.red {{background: rgba(239,68,68,.12); color: var(--red); border-color: rgba(239,68,68,.35); font-weight: 600;}}
+.chip.green {{background: rgba(34,197,94,.12); color: var(--green); border-color: rgba(34,197,94,.35); font-weight: 600;}}
+.topbar {{display:flex; align-items:center; gap:10px; padding-top: 4px;}}
+.topbar .title {{font-size:1.15rem; font-weight:600; color: var(--text);}}
+.card {{background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 14px 18px; height: 100%;}}
+.kpi .label {{color: var(--muted); font-size: .75rem;}}
+.kpi .value {{color: var(--text); font-size: 1.45rem; font-weight: 600; margin-top: 2px; letter-spacing: -.02em;}}
+.kpi .sub {{color: var(--faint); font-size: .75rem;}}
+.section-title {{font-size: 1.05rem; font-weight: 600; color: var(--text); margin: 4px 0 2px 0;}}
+.terminal-head {{display:flex; justify-content:space-between; align-items:center; color: var(--muted);
+  font-size: .78rem; padding: 0 4px 8px 4px;}}
+.dots span {{display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; background: var(--border);}}
+@keyframes pop {{0% {{transform: translateY(6px) scale(.97); opacity:0;}} 100% {{transform: none; opacity:1;}}}}
+@keyframes pulseRed {{0%,100% {{box-shadow: 0 0 0 0 rgba(239,68,68,.0);}} 50% {{box-shadow: 0 0 0 6px rgba(239,68,68,.12);}}}}
+.verdict {{border-radius: 20px; padding: 22px; text-align: center; animation: pop .45s ease-out; background: var(--card);
+  border: 1px solid var(--border);}}
+.verdict.block {{border-color: rgba(239,68,68,.55); background: linear-gradient(0deg, rgba(239,68,68,.08), rgba(239,68,68,.08)), var(--card);
+  animation: pop .45s ease-out, pulseRed 2s ease-in-out infinite;}}
+.verdict.ok {{border-color: rgba(34,197,94,.5); background: linear-gradient(0deg, rgba(34,197,94,.07), rgba(34,197,94,.07)), var(--card);}}
+.verdict .big {{font-size: 1.9rem; font-weight: 700; letter-spacing: .02em;}}
+.verdict.block .big {{color: var(--red);}} .verdict.ok .big {{color: var(--green);}}
+.verdict .ar-big {{font-family: 'Cairo', sans-serif !important; font-size: 1.1rem; direction: rtl; color: var(--text);}}
+.verdict .meta {{color: var(--muted); font-size: .82rem; margin-top: 6px;}}
+.verdict.idle {{color: var(--muted); padding: 70px 20px; border-style: dashed;}}
+.reason {{border-radius: 12px; padding: 8px 12px; margin: 6px 0; background: var(--card); border: 1px solid var(--border);
+  color: var(--text); font-size: .88rem; display:flex; gap:8px; align-items:flex-start;}}
+.reason .dot {{width:8px; height:8px; border-radius:50%; margin-top:6px; flex: 0 0 8px;}}
+.reason.high .dot {{background: var(--red);}} .reason.med .dot {{background: var(--amber);}}
+.reason.info .dot {{background: var(--accent);}} .reason.good .dot {{background: var(--green);}}
+.counter {{text-align:left; border-radius: 16px; padding: 12px 16px; border: 1px solid var(--border); background: var(--card);}}
+.counter .n {{font-size: 1.7rem; font-weight: 700; letter-spacing: -.02em;}} .counter .l {{color: var(--muted); font-size: .78rem;}}
+table.tbl {{width:100%; border-collapse: separate; border-spacing: 0; font-size: .84rem; background: var(--card);
+  border: 1px solid var(--border); border-radius: 16px; overflow: hidden;}}
+table.tbl th {{text-align:left; color: var(--muted); font-weight: 500; padding: 9px 12px; border-bottom: 1px solid var(--border);
+  background: var(--card2);}}
+table.tbl td {{padding: 8px 12px; color: var(--text); border-bottom: 1px solid var(--border);}}
+table.tbl tr:last-child td {{border-bottom: none;}}
+table.tbl tr.hl td {{background: var(--accent-soft);}}
+table.tbl tr.bad td {{background: rgba(239,68,68,.08);}}
+table.tbl tr.new td {{animation: pop .4s ease-out;}}
+.bar {{height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; min-width: 60px;}}
+.bar > div {{height: 100%; border-radius: 99px;}}
+/* ---- chat */
+.msg-user {{display:flex; justify-content:flex-end; align-items:center; gap:10px; margin: 18px 0 8px 0; animation: pop .3s ease-out;}}
+.bubble {{background: var(--card2); border: 1px solid var(--border); color: var(--text); padding: 8px 16px;
+  border-radius: 999px; max-width: 75%; font-size: .92rem;}}
+.avatar {{width: 28px; height: 28px; border-radius: 50%; background: linear-gradient(135deg,#8b8bff,#5b5bf7); color:#fff;
+  display:flex; align-items:center; justify-content:center; font-size:.72rem; font-weight:600; flex: 0 0 28px;}}
+.msg-ai {{margin: 6px 0 22px 2px; animation: pop .35s ease-out; color: var(--text);}}
+.step {{display:flex; align-items:center; gap:10px; color: var(--muted); font-size: .86rem; margin: 6px 0;}}
+.step .ic {{width: 18px; text-align: center; opacity: .85;}}
+details.thought {{color: var(--muted); font-size: .86rem; margin: 4px 0;}}
+details.thought summary {{list-style: none; cursor: pointer; display:flex; gap:10px; align-items:center;}}
+details.thought summary::-webkit-details-marker {{display:none;}}
+details.thought[open] summary .chev {{transform: rotate(90deg);}}
+details.thought .chev {{display:inline-block; transition: transform .15s;}}
+details.thought .inner {{margin: 6px 0 6px 28px; padding-left: 12px; border-left: 2px solid var(--border); font-size: .82rem;}}
+.spin {{width: 14px; height: 14px; border-radius: 50%; border: 2px dashed var(--muted); animation: rot 1s linear infinite; display:inline-block;}}
+@keyframes rot {{to {{transform: rotate(360deg);}}}}
+@keyframes shimmer {{0% {{background-position: -200px 0;}} 100% {{background-position: 200px 0;}}}}
+.shimmer {{background: linear-gradient(90deg, var(--muted) 0%, var(--text) 50%, var(--muted) 100%); background-size: 200px 100%;
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent; animation: shimmer 1.4s linear infinite;}}
+.answer h4 {{font-size: 1.02rem; font-weight: 600; margin: 14px 0 6px 0; color: var(--text);}}
+.answer ul, .answer ol {{margin: 4px 0 4px 0; padding-left: 22px;}}
+.answer li {{margin: 4px 0; color: var(--text); font-size: .9rem; line-height: 1.5;}}
+.answer li::marker {{color: var(--faint);}}
+.answer code {{background: var(--chip); color: var(--text); padding: 1px 6px; border-radius: 6px; font-size: .82rem;}}
+.verdict-line {{display:flex; align-items:center; gap:12px; margin-top: 12px; flex-wrap: wrap;}}
+.empty-chat {{text-align:center; padding: 50px 10px 30px 10px; color: var(--muted);}}
+.empty-chat .logo {{font-size: 2.2rem;}}
+.empty-chat .h {{font-size: 1.25rem; color: var(--text); font-weight: 600; margin: 6px 0 4px 0;}}
+.disclaimer {{text-align:center; color: var(--faint); font-size: .72rem; margin-top: 6px;}}
+</style>""", unsafe_allow_html=True)
 
 
 # --------------------------------------------------------------------------- loading
@@ -132,8 +254,8 @@ def legit_profile() -> dict:
 
 
 def score(df_raw: pd.DataFrame) -> np.ndarray:
-    bundle = load_bundle()
-    return bundle["pipeline"].predict_proba(clean(df_raw)[bundle["features"]])[:, 1]
+    b = load_bundle()
+    return b["pipeline"].predict_proba(clean(df_raw)[b["features"]])[:, 1]
 
 
 @st.cache_data(show_spinner="Scoring transactions…")
@@ -145,58 +267,410 @@ bundle = load_bundle()
 metrics = load_metrics()
 THRESHOLD = float(bundle["threshold"])
 BEST = metrics["best_model"]
+BEST_SHORT = BEST.split(" (")[0].split(" +")[0]
 best_hold = metrics["results"][BEST]["holdout"]
 
 
 def fmt_iqd(v) -> str:
     try:
-        return f"{float(v):,.0f} IQD"
+        v = float(v)
+        return "—" if np.isnan(v) else f"{v:,.0f} IQD"
     except (TypeError, ValueError):
         return "—"
 
 
+def chip(text, cls="") -> str:
+    return f'<span class="chip {cls}">{text}</span>'
+
+
 def plot_layout(fig, h=360, **kw):
-    fig.update_layout(height=h, paper_bgcolor=PLOT_BG, plot_bgcolor=PLOT_BG,
-                      font=dict(color="#cbd5e1"), margin=dict(l=10, r=10, t=40, b=10),
-                      legend=dict(bgcolor="rgba(0,0,0,0)"), **kw)
-    fig.update_xaxes(gridcolor="#1e293b", zerolinecolor="#1e293b")
-    fig.update_yaxes(gridcolor="#1e293b", zerolinecolor="#1e293b")
+    fig.update_layout(template="plotly_dark" if DARK else "plotly_white", height=h,
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(family="Inter, sans-serif", color=P["text"], size=12),
+                      title_font=dict(size=14, color=P["text"]),
+                      margin=dict(l=12, r=12, t=46, b=12), legend=dict(bgcolor="rgba(0,0,0,0)"), **kw)
+    fig.update_xaxes(gridcolor=P["border"], zerolinecolor=P["border"], linecolor=P["border"])
+    fig.update_yaxes(gridcolor=P["border"], zerolinecolor=P["border"], linecolor=P["border"])
     return fig
 
 
-# --------------------------------------------------------------------------- header
-st.markdown(f"""
-<div class="hero">
-  <h1>Iraq FinTech Fraud Shield 🛡️</h1>
-  <p>Real-time payment-fraud detection for Iraqi wallets &amp; cards &nbsp;·&nbsp;
-     <span class="ar">درع كشف الاحتيال في المدفوعات الرقمية العراقية</span></p>
-  <span class="pill">ZainCash</span><span class="pill">QiCard</span><span class="pill">FIB</span>
-  <span class="pill">AsiaHawala</span><span class="pill">MasterCard Rafidain</span>
-  <span class="pill">threshold {THRESHOLD:.2f}</span>
-</div>
-""", unsafe_allow_html=True)
+def html_table(df: pd.DataFrame, fmt: dict | None = None, row_cls=None) -> str:
+    fmt = fmt or {}
+    head = "".join(f"<th>{html.escape(str(c))}</th>" for c in df.columns)
+    body = []
+    for i, (_, r) in enumerate(df.iterrows()):
+        cells = []
+        for c in df.columns:
+            v = r[c]
+            f = fmt.get(c)
+            cells.append(f"<td>{f(v) if f else html.escape(str(v))}</td>")
+        cls = row_cls(i, r) if row_cls else ""
+        body.append(f'<tr class="{cls}">{"".join(cells)}</tr>')
+    return f'<table class="tbl"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>'
+
+
+def prob_bar(p: float) -> str:
+    color = RED if p >= THRESHOLD else GREEN
+    return (f'<div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1">'
+            f'<div style="width:{p * 100:.0f}%;background:{color}"></div></div>'
+            f'<span style="min-width:38px">{p:.0%}</span></div>')
+
+
+def risk_reasons(row: dict) -> list[tuple[str, str]]:
+    """Rule-based, human-readable explanation of what looks risky: list of (level, text)."""
+    prof = legit_profile()
+    out = []
+    amt, dist, tx, age, hour = (row["Amount_IQD"], row["Distance_From_Home_km"], row["Tx_Count_Last_1H"],
+                                row["Account_Age_Days"], row["Hour_of_Day"])
+    lo, hi = BOUNDS["Amount_IQD"]
+    if amt < lo or amt > hi:
+        out.append(("info", f"Amount {amt:,.0f} is impossible (outside {lo:,}–{hi:,}) → cleaned to missing and "
+                            f"median-imputed · مبلغ غير منطقي"))
+    else:
+        typical = prof["amount_by_merchant"].get(row["Merchant_Category"], prof["amount_median"])
+        ratio = amt / max(typical, 1)
+        if amt > prof["amount_p95"] or ratio >= 8:
+            out.append(("high", f"Amount {amt:,.0f} IQD is {ratio:,.0f}× the typical "
+                                f"{row['Merchant_Category'].replace('_', ' ').lower()} purchase "
+                                f"({typical:,.0f} IQD) · مبلغ مرتفع جداً"))
+        elif ratio >= 3:
+            out.append(("med", f"Amount is {ratio:,.1f}× the typical purchase for this merchant · مبلغ أعلى من المعتاد"))
+    lo, hi = BOUNDS["Distance_From_Home_km"]
+    if dist < lo or dist > hi:
+        out.append(("info", f"Distance {dist:,.0f} km is impossible inside Iraq → cleaned to missing · مسافة غير منطقية"))
+    elif dist > 100:
+        out.append(("high", f"{dist:,.0f} km away from the customer's home (> 100 km) · بعيد عن مكان السكن"))
+    elif dist > prof["dist_p95"]:
+        out.append(("med", f"Distance {dist:,.0f} km is unusually far for typical customers"))
+    if tx >= 5:
+        out.append(("high", f"{tx:.0f} transactions in the last hour – velocity pattern · معاملات متكررة خلال ساعة"))
+    elif tx > prof["tx_p95"]:
+        out.append(("med", f"{tx:.0f} transactions in the last hour is above normal"))
+    lo, hi = BOUNDS["Account_Age_Days"]
+    if age < lo or age > hi:
+        out.append(("info", f"Account age {age:,.0f} days is impossible → cleaned to missing · عمر حساب غير منطقي"))
+    elif age < 180:
+        out.append(("high" if age < 60 else "med", f"New account – only {age:.0f} days old (< 180) · حساب جديد"))
+    if row["Is_Foreign_IP"]:
+        out.append(("high", "Connection from a foreign IP address · عنوان IP أجنبي"))
+    if 0 <= hour <= 5:
+        out.append(("med", f"Night-time transaction at {int(hour):02d}:00 · معاملة في وقت متأخر من الليل"))
+    if row["Device_Type"] == "Unknown":
+        out.append(("info", "Device type unknown – imputed by the model"))
+    return out
+
+
+def reasons_html(reasons) -> str:
+    if not reasons:
+        return ('<div class="reason good"><span class="dot"></span><span>Nothing unusual – amount, distance, velocity '
+                'and account age all look like a regular customer · لا توجد مؤشرات خطر</span></div>')
+    return "".join(f'<div class="reason {lvl}"><span class="dot"></span><span>{html.escape(t)}</span></div>'
+                   for lvl, t in reasons)
+
+
+# --------------------------------------------------------------------------- chat parsing (rule-based, no LLM)
+DEFAULT_ROW = {"Hour_of_Day": 14, "City": "Baghdad", "Payment_Method": "ZainCash", "Merchant_Category": "Supermarket",
+               "Device_Type": "Android", "Amount_IQD": 128_800.0, "Distance_From_Home_km": 8.0,
+               "Tx_Count_Last_1H": 1, "Account_Age_Days": 1_100, "Is_Foreign_IP": 0}
+FIELD_LABEL = {"Amount_IQD": "amount", "Hour_of_Day": "hour", "Distance_From_Home_km": "distance",
+               "Tx_Count_Last_1H": "tx/1h", "Account_Age_Days": "account age", "Is_Foreign_IP": "foreign IP",
+               "City": "city", "Payment_Method": "payment", "Merchant_Category": "merchant", "Device_Type": "device"}
+NUM = r"(\d+(?:[.,]\d+)*)"
+PAY_KEYS = [(r"zain\s*cash|زين\s*كاش", "ZainCash"), (r"\bqi\s*card|\bqicard|كي\s*كارد", "QiCard"),
+            (r"\bfib\b|first iraqi", "FIB_Card"), (r"asia\s*hawala|asiahawala|\bhawala|حوالة|حواله", "AsiaHawala"),
+            (r"master\s*card|rafidain|الرافدين|ماستر", "MasterCard_Rafidain"), (r"\bzain\b", "ZainCash")]
+MERCH_KEYS = [(r"supermarket|grocer|market|سوبرماركت|ماركت", "Supermarket"),
+              (r"telecom|recharge|top[\s-]?up|airtime|رصيد|شحن", "Telecom_Recharge"),
+              (r"fuel|petrol|gas station|benzin|وقود|بنزين", "Fuel_Station"),
+              (r"online|e-?commerce|shopping|تسوق", "Online_Shopping"),
+              (r"electronic|laptop|phone shop|iphone purchase|gadget|إلكترونيات|الكترونيات", "Electronics"),
+              (r"restaurant|food|cafe|مطعم", "Restaurant"),
+              (r"travel|flight|hotel|booking|ticket|سفر|حجز", "Travel_Booking")]
+DEV_KEYS = [(r"android|أندرويد|اندرويد", "Android"), (r"\bios\b|iphone|ipad|آيفون|ايفون", "iOS"),
+            (r"\bpos\b|terminal", "POS_Terminal"), (r"web|browser|desktop|متصفح", "Web_Browser")]
+AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+
+def _num(s: str) -> float:
+    s = s.strip()
+    if re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", s):
+        s = s.replace(",", "")
+    return float(s.replace(",", "."))
+
+
+def parse_free_text(text: str) -> dict:
+    low = text.lower().translate(AR_DIGITS)
+    found: dict = {}
+    spans: list[tuple[int, int]] = []
+
+    def grab(pattern):
+        m = re.search(pattern, low)
+        if m:
+            spans.append(m.span())
+        return m
+
+    if m := grab(NUM + r"\s*(?:km|kms|kilomet\w*|كم|كيلو\w*)"):
+        found["Distance_From_Home_km"] = _num(m.group(1))
+    if m := grab(r"(\d+)\s*(?:tx|txs|txns?|transactions?|payments?|purchases?|attempts?|معاملات|معاملة|عمليات)"):
+        found["Tx_Count_Last_1H"] = int(m.group(1))
+    m = grab(r"(?:account|acct|حساب)\D{0,25}?(\d+(?:[.,]\d+)?)\s*(days?|d\b|weeks?|months?|years?|yrs?|يوم|أيام|ايام|شهر|أشهر|اشهر|سنة|سنوات)?")
+    m = m or grab(r"(\d+(?:[.,]\d+)?)[\s-]*(days?|weeks?|months?|years?|يوم|أيام|ايام|شهر|سنة)[\s-]*old")
+    if m:
+        unit = (m.group(2) or "day")
+        mult = 365 if re.match(r"year|yr|سن", unit) else 30 if re.match(r"month|شهر|أشهر|اشهر", unit) else \
+            7 if unit.startswith("week") else 1
+        found["Account_Age_Days"] = int(_num(m.group(1)) * mult)
+    elif re.search(r"new account|brand new|حساب جديد", low):
+        found["Account_Age_Days"] = 20
+    if m := grab(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)"):
+        h = int(m.group(1)) % 12 + (12 if m.group(3).startswith("p") else 0)
+        found["Hour_of_Day"] = h
+    elif m := grab(r"(?:\bat|@|\bhour|\btime|الساعة|الساعه)\s*(\d{1,2})(?::\d{2})?(?!\d|[.,]\d|\s*(?:km|tx|days?|iqd|k\b|m\b))"):
+        found["Hour_of_Day"] = int(m.group(1)) % 24
+    elif m := grab(r"\b(\d{1,2}):(\d{2})\b"):
+        found["Hour_of_Day"] = int(m.group(1)) % 24
+    else:
+        for kw, h in [("midnight", 0), ("late night", 2), ("night", 2), ("ليل", 2), ("morning", 9), ("صباح", 9),
+                      ("noon", 12), ("afternoon", 15), ("evening", 19), ("مساء", 19)]:
+            if kw in low:
+                found["Hour_of_Day"] = h
+                break
+
+    masked = list(low)
+    for a, b in spans:
+        masked[a:b] = " " * (b - a)
+    masked = "".join(masked)
+    best = None
+    for m in re.finditer(r"(-?\d+(?:[.,]\d+)*)\s*(k\b|m\b|mn\b|million|thousand|bn\b|billion|ألف|الف|مليون)?\s*"
+                         r"(iqd|dinars?|دينار|د\.ع)?", masked):
+        if not m.group(1) or not re.search(r"\d", m.group(1)):
+            continue
+        val = _num(m.group(1).lstrip("-")) * (-1 if m.group(1).startswith("-") else 1)
+        suf = (m.group(2) or "").strip()
+        val *= {"k": 1e3, "thousand": 1e3, "ألف": 1e3, "الف": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6,
+                "مليون": 1e6, "bn": 1e9, "billion": 1e9}.get(suf, 1)
+        strong = bool(suf or m.group(3))
+        if not strong and abs(val) < 1000:
+            continue
+        cand = (strong, abs(val), val)
+        if best is None or cand > best:
+            best = cand
+    if best:
+        found["Amount_IQD"] = float(best[2])
+
+    if re.search(r"\b(no|not|without|non|local|domestic)[\s-]+(foreign|vpn|ip)|iraqi ip|local ip", low):
+        found["Is_Foreign_IP"] = 0
+    elif re.search(r"foreign|vpn|abroad|overseas|proxy|\btor\b|أجنبي|اجنبي|خارج", low):
+        found["Is_Foreign_IP"] = 1
+
+    for key in sorted(CITY_MAP, key=len, reverse=True):
+        if (re.search(rf"\b{re.escape(key)}\b", low) if key.isascii() else key in text):
+            found["City"] = CITY_MAP[key]
+            break
+    for col, table in (("Payment_Method", PAY_KEYS), ("Merchant_Category", MERCH_KEYS), ("Device_Type", DEV_KEYS)):
+        for pat, val in table:
+            if re.search(pat, low):
+                found[col] = val
+                break
+    return found
+
+
+def lookup_txn(tid: str):
+    for path, name in ((TEST_PATH, "test set"), (TRAIN_PATH, "training set")):
+        df = load_raw(str(path))
+        hit = df[df[ID_COL].astype(str).str.upper() == tid]
+        if len(hit):
+            return hit.head(1).reset_index(drop=True), name
+    return None, None
+
+
+def build_answer(text: str) -> dict:
+    t0 = time.perf_counter()
+    if m := re.search(r"\btxn[\s_-]?(\d{3,6})\b", text.lower().translate(AR_DIGITS)):
+        tid = f"TXN-{m.group(1)}"
+        df, src = lookup_txn(tid)
+        if df is None:
+            return {"kind": "notfound", "id": tid}
+        p = float(score(df)[0])
+        raw = df.iloc[0].to_dict()
+        c = clean(df).iloc[0]
+        row = {k: (c[k] if k not in ("Amount_IQD", "Distance_From_Home_km", "Account_Age_Days") else raw[k])
+               for k in RAW_FEATURES}
+        for k in ("Amount_IQD", "Distance_From_Home_km", "Account_Age_Days", "Tx_Count_Last_1H", "Hour_of_Day"):
+            if pd.isna(row[k]):
+                row[k] = DEFAULT_ROW[k]
+        if pd.isna(row["City"]):
+            row["City"] = "Unknown"
+        label = int(raw[TARGET]) if TARGET in raw and not pd.isna(raw.get(TARGET)) else None
+        return {"kind": "tx", "id": tid, "source": src, "row": row, "p": p, "parsed": list(RAW_FEATURES),
+                "label": label, "ms": (time.perf_counter() - t0) * 1000}
+    if re.fullmatch(r"\s*(help|\?|hi|hello|hey|مرحبا|مساعدة|ساعدني)\s*[!.?]*\s*", text.lower()):
+        return {"kind": "help"}
+    found = parse_free_text(text)
+    if not found:
+        return {"kind": "help", "confused": True}
+    row = {**DEFAULT_ROW, **found}
+    df = pd.DataFrame([{ID_COL: "CHAT-0001", **row}])
+    p = float(score(df)[0])
+    return {"kind": "tx", "id": "your transaction", "source": "chat", "row": row, "p": p, "parsed": list(found),
+            "label": None, "ms": (time.perf_counter() - t0) * 1000}
+
+
+def fmt_field(k, v) -> str:
+    if k == "Amount_IQD":
+        return f"{v:,.0f} IQD"
+    if k == "Hour_of_Day":
+        return f"{int(v):02d}:00"
+    if k == "Distance_From_Home_km":
+        return f"{v:,.1f} km"
+    if k == "Tx_Count_Last_1H":
+        return f"{int(v)} tx/1h"
+    if k == "Account_Age_Days":
+        return f"{int(v):,} days"
+    if k == "Is_Foreign_IP":
+        return "foreign IP" if int(v) else "local IP"
+    return str(v).replace("_", " ")
+
+
+HELP_HTML = (
+    "<h4>I can check any transaction for fraud · أستطيع فحص أي معاملة</h4>"
+    "<ul><li>Look up a real transaction by id: <code>check TXN-5611</code></li>"
+    "<li>Describe one in plain words: <code>2,500,000 IQD at 3am, 800 km from home, 9 tx last hour, "
+    "account 60 days, foreign IP</code></li>"
+    "<li>Mix in city / wallet / merchant / device: <code>1.2M electronics in بغداد via ZainCash on web</code></li>"
+    "<li>Anything I can't read is filled with a typical, normal customer's value and shown as a grey chip.</li></ul>")
+
+
+def render_user(text: str) -> str:
+    return f'<div class="msg-user"><div class="bubble">{html.escape(text)}</div><div class="avatar">YOU</div></div>'
+
+
+def render_steps(msg: dict, pending=False) -> str:
+    if msg is None or msg.get("kind") in ("help", None):
+        thought = "Message didn't contain a transaction id or recognisable fields – replying with help."
+        viewed = chip("help guide", "accent")
+    elif msg["kind"] == "notfound":
+        thought = f"Searched test & training sets for {msg['id']} – no match."
+        viewed = chip(f"🔍 {msg['id']}", "accent")
+    elif msg["source"] == "chat":
+        thought = ("Extracted " + ", ".join(FIELD_LABEL[k] for k in msg["parsed"]) +
+                   " from your text; filled the rest with a typical customer's values; ran clean() and the model.")
+        viewed = chip(f"📝 parsed {len(msg['parsed'])} field{'s' * (len(msg['parsed']) != 1)}", "accent")
+    else:
+        thought = f"Found {msg['id']} in the {msg['source']}; ran clean() → {BEST_SHORT} pipeline."
+        viewed = chip(f"💳 transaction {msg['id']}", "accent")
+    s = (f'<details class="thought"><summary><span class="ic">💭</span>Thought <span class="chev">›</span></summary>'
+         f'<div class="inner">{html.escape(thought)}</div></details>'
+         f'<div class="step"><span class="ic">👁</span>Viewed {viewed}</div>')
+    if pending:
+        s += '<div class="step"><span class="ic"><span class="spin"></span></span><span class="shimmer">Analyzing transaction…</span></div>'
+    elif msg and msg.get("kind") == "tx":
+        s += f'<div class="step"><span class="ic">✓</span>Analyzed in {msg["ms"]:.0f} ms</div>'
+    return s
+
+
+def render_answer(msg: dict) -> str:
+    if msg["kind"] == "help":
+        pre = "<p>I couldn't find a transaction in that message.</p>" if msg.get("confused") else ""
+        return f'<div class="answer">{pre}{HELP_HTML}</div>'
+    if msg["kind"] == "notfound":
+        return (f'<div class="answer"><h4>Transaction not found</h4><p>{msg["id"]} isn\'t in the test or training data. '
+                f'Try an id between <code>TXN-5000</code> and <code>TXN-5720</code>, or describe the payment.</p></div>')
+    row, p = msg["row"], msg["p"]
+    fraud = p >= THRESHOLD
+    title = (f"{html.escape(msg['id'])} · Blocked – suspected fraud" if fraud
+             else f"{html.escape(msg['id'])} · Looks legitimate")
+    chips = "".join(chip(fmt_field(k, row[k]), "" if k in msg["parsed"] else "dim") for k in RAW_FEATURES)
+    reasons = risk_reasons(row)
+    items = "".join(f"<li>{html.escape(t)}</li>" for _, t in reasons) or \
+        "<li>No individual red flags – amount, distance, velocity and account age look normal.</li>"
+    verdict = chip("⛔ BLOCKED · مرفوضة", "red") if fraud else chip("✅ APPROVED · مقبولة", "green")
+    truth = ""
+    if msg.get("label") is not None:
+        ok = int(fraud) == msg["label"]
+        truth = chip(f"ground truth: {'fraud' if msg['label'] else 'legit'} {'✓' if ok else '✗'}", "")
+    note = ("" if msg["source"] != "chat" else
+            '<p class="muted">Grey chips were not in your message and use typical-customer defaults.</p>')
+    return (f'<div class="answer"><h4>{title}</h4><div>{chips}</div>{note}'
+            f'<h4>Risk signals · مؤشرات الخطر</h4><ul>{items}</ul>'
+            f'<div class="verdict-line">{verdict}{chip(f"fraud probability {p:.1%}", "accent")}'
+            f'{chip(f"threshold {THRESHOLD:.2f}")}{truth}</div>'
+            f'<div style="max-width:420px;margin-top:10px">{prob_bar(p)}</div></div>')
+
+
+# --------------------------------------------------------------------------- top bar + KPIs
+tb_l, tb_r = st.columns([5, 1.3], vertical_alignment="center")
+with tb_l:
+    st.markdown(f'<div class="topbar"><span class="title">🛡️ Iraq FinTech Fraud Shield</span>'
+                f'{chip("🔒 Private")}{chip(BEST_SHORT, "accent")}'
+                f'<span class="ar" style="font-size:.85rem">درع كشف الاحتيال في المدفوعات</span></div>',
+                unsafe_allow_html=True)
+with tb_r:
+    st.toggle("🌙 Dark / ☀️ Light", key="dark", help="On = dark theme, off = light theme")
 
 k = st.columns(4)
 kpis = [
     ("Best model · أفضل نموذج", BEST, f"{metrics['n_train_clean']} clean training rows"),
-    ("F1 (hold-out)", f"{best_hold['f1']:.3f}", f"CV F1 {metrics['results'][BEST]['cv']['f1']:.3f}"),
-    ("Recall · الاستدعاء", f"{best_hold['recall']:.1%}", f"{best_hold['tp']} of {best_hold['tp'] + best_hold['fn']} frauds caught"),
+    ("F1 · hold-out", f"{best_hold['f1']:.3f}", f"CV F1 {metrics['results'][BEST]['cv']['f1']:.3f}"),
+    ("Recall · الاستدعاء", f"{best_hold['recall']:.1%}",
+     f"{best_hold['tp']} of {best_hold['tp'] + best_hold['fn']} frauds caught"),
     ("Precision · الدقة", f"{best_hold['precision']:.1%}", f"{best_hold['fp']} false alarm(s) on hold-out"),
 ]
 for col, (label, value, sub) in zip(k, kpis):
-    vsize = "1.15rem" if len(str(value)) > 12 else "1.6rem"
-    col.markdown(f'<div class="kpi"><div class="label">{label}</div>'
+    vsize = "1.05rem" if len(str(value)) > 12 else "1.45rem"
+    col.markdown(f'<div class="card kpi"><div class="label">{label}</div>'
                  f'<div class="value" style="font-size:{vsize}">{value}</div><div class="sub">{sub}</div></div>',
                  unsafe_allow_html=True)
 st.write("")
 
 tabs = st.tabs([
+    "✨ Fraud Assistant · المساعد",
     "💳 Payment Gateway · فحص معاملة",
     "📡 Live Monitor · مراقبة مباشرة",
     "📦 Batch Scoring · فحص دفعة",
     "📈 Model Performance · أداء النموذج",
     "🔎 Data Explorer · استكشاف البيانات",
 ])
+
+# =========================================================================== 0. chat assistant
+with tabs[0]:
+    st.session_state.setdefault("chat", [])
+    _, mid, _ = st.columns([0.6, 5, 0.6])
+    with mid:
+        history = st.container()
+        with history:
+            if not st.session_state.chat:
+                st.markdown('<div class="empty-chat"><div class="logo">🛡️</div>'
+                            '<div class="h">Ask the Fraud Assistant</div>'
+                            '<div>Check a transaction id or describe a payment in plain English or Arabic.</div>'
+                            '<div class="ar" style="margin-top:4px">اسأل عن أي معاملة أو صفها بكلماتك</div></div>',
+                            unsafe_allow_html=True)
+            for m_ in st.session_state.chat:
+                if m_["role"] == "user":
+                    st.markdown(render_user(m_["text"]), unsafe_allow_html=True)
+                else:
+                    st.markdown(f'<div class="msg-ai">{render_steps(m_)}{render_answer(m_)}</div>',
+                                unsafe_allow_html=True)
+        st.markdown(f'<div style="margin-top:8px">{chip(f"⚡ {BEST_SHORT} · thr {THRESHOLD:.2f}", "accent")}'
+                    f'{chip("🇮🇶 IQD")}{chip("rule-based parser · no LLM", "dim")}</div>', unsafe_allow_html=True)
+        prompt = st.chat_input("Ask about a transaction… e.g. 'check TXN-5611' or '2,500,000 IQD at 3am, 800 km "
+                               "from home, 9 tx last hour, account 60 days, foreign IP'", key="chat_prompt")
+        st.markdown('<div class="disclaimer">Model decisions can be wrong – review blocked payments before '
+                    'contacting customers.</div>', unsafe_allow_html=True)
+        if prompt:
+            prompt = str(prompt).strip()
+            with history:
+                st.markdown(render_user(prompt), unsafe_allow_html=True)
+                ph = st.empty()
+                ans = build_answer(prompt)
+                ph.markdown(f'<div class="msg-ai">{render_steps(ans, pending=True)}</div>', unsafe_allow_html=True)
+                time.sleep(0.8)
+                ph.markdown(f'<div class="msg-ai">{render_steps(ans)}{render_answer(ans)}</div>',
+                            unsafe_allow_html=True)
+            st.session_state.chat += [{"role": "user", "text": prompt}, {"role": "assistant", **ans}]
+            st.rerun()
+        if st.session_state.chat:
+            st.button("🧹 Clear chat", on_click=lambda: st.session_state.update(chat=[]))
 
 # =========================================================================== 1. simulator
 PRESETS = {
@@ -216,65 +690,21 @@ def apply_preset(name: str):
     st.session_state.pop("sim_result", None)
 
 
-def risk_reasons(row: dict) -> list[tuple[str, str]]:
-    """Rule-based, human-readable explanation of what looks risky (level, text)."""
-    prof = legit_profile()
-    out = []
-    amt, dist, tx, age, hour = (row["Amount_IQD"], row["Distance_From_Home_km"], row["Tx_Count_Last_1H"],
-                                row["Account_Age_Days"], row["Hour_of_Day"])
-    lo, hi = BOUNDS["Amount_IQD"]
-    if amt < lo or amt > hi:
-        out.append(("info", f"🧹 Amount {amt:,.0f} is impossible (outside {lo:,}–{hi:,}) → treated as missing & "
-                            f"median-imputed · مبلغ غير منطقي"))
-    else:
-        typical = prof["amount_by_merchant"].get(row["Merchant_Category"], prof["amount_median"])
-        ratio = amt / max(typical, 1)
-        if amt > prof["amount_p95"] or ratio >= 8:
-            out.append(("high", f"💰 Amount {amt:,.0f} IQD is {ratio:,.0f}× the typical "
-                                f"{row['Merchant_Category'].replace('_', ' ')} purchase ({typical:,.0f} IQD) · مبلغ مرتفع جداً"))
-        elif ratio >= 3:
-            out.append(("med", f"💰 Amount is {ratio:,.1f}× the typical purchase for this merchant · مبلغ أعلى من المعتاد"))
-    lo, hi = BOUNDS["Distance_From_Home_km"]
-    if dist < lo or dist > hi:
-        out.append(("info", f"🧹 Distance {dist:,.0f} km is impossible inside Iraq → treated as missing · مسافة غير منطقية"))
-    elif dist > 100:
-        out.append(("high", f"📍 Transaction {dist:,.0f} km away from the customer's home (>100 km) · بعيد عن مكان السكن"))
-    elif dist > prof["dist_p95"]:
-        out.append(("med", f"📍 Distance {dist:,.0f} km is unusually far for this customer base"))
-    if tx >= 5:
-        out.append(("high", f"⚡ {tx} transactions in the last hour – velocity attack pattern · معاملات متكررة خلال ساعة"))
-    elif tx > prof["tx_p95"]:
-        out.append(("med", f"⚡ {tx} transactions in the last hour is above normal"))
-    lo, hi = BOUNDS["Account_Age_Days"]
-    if age < lo or age > hi:
-        out.append(("info", f"🧹 Account age {age:,} days is impossible → treated as missing · عمر حساب غير منطقي"))
-    elif age < 180:
-        out.append(("high" if age < 60 else "med",
-                    f"🆕 New account – only {age} days old (<180) · حساب جديد"))
-    if row["Is_Foreign_IP"]:
-        out.append(("high", "🌐 Connection from a foreign IP address · عنوان IP أجنبي"))
-    if 0 <= hour <= 5:
-        out.append(("med", f"🌙 Night-time transaction at {hour:02d}:00 · معاملة في وقت متأخر من الليل"))
-    if row["Device_Type"] == "Unknown":
-        out.append(("info", "📱 Device type unknown – imputed by the model"))
-    return out
-
-
-with tabs[0]:
-    st.markdown("#### Payment gateway simulator <span class='ar'>· محاكي بوابة الدفع</span>", unsafe_allow_html=True)
+with tabs[1]:
+    st.markdown('<div class="section-title">Payment gateway simulator <span class="ar">· محاكي بوابة الدفع</span></div>',
+                unsafe_allow_html=True)
     st.caption("Fill in a checkout like a merchant terminal would send it – the model scores it in milliseconds.")
-    b1, b2, b3, _ = st.columns([1, 1, 1.3, 2])
+    b1, b2, b3, _ = st.columns([1, 1, 1.1, 1.6])
     b1.button("🙂 Normal customer · زبون عادي", on_click=apply_preset, args=("normal",), width="stretch")
     b2.button("🚨 Suspicious example · مثال مشبوه", on_click=apply_preset, args=("suspicious",), width="stretch")
     b3.button("🧹 Dirty data example · بيانات خاطئة", on_click=apply_preset, args=("dirty",), width="stretch")
 
     left, right = st.columns([1.05, 1], gap="large")
     with left:
-        st.markdown('<div class="terminal-head"><div class="dots"><span style="background:#ef4444"></span>'
-                    '<span style="background:#f59e0b"></span><span style="background:#22c55e"></span></div>'
-                    '<div>🔒 SECURE CHECKOUT · بوابة دفع آمنة</div><div>POS-IQ-0427</div></div>',
-                    unsafe_allow_html=True)
-        with st.form("checkout", border=True):
+        with st.form("checkout", border=False):
+            st.markdown('<div class="terminal-head"><div class="dots"><span></span><span></span><span></span></div>'
+                        '<div>🔒 Secure checkout · بوابة دفع آمنة</div><div>POS-IQ-0427</div></div>',
+                        unsafe_allow_html=True)
             c1, c2 = st.columns(2)
             c1.selectbox("City · المدينة", CITIES, key="sim_city", format_func=lambda c: f"{c} · {CITY_AR[c]}")
             c2.selectbox("Payment method · وسيلة الدفع", PAYMENTS, key="sim_pay",
@@ -292,7 +722,7 @@ with tabs[0]:
             c5.number_input("Tx in last hour · معاملات آخر ساعة", min_value=0, max_value=200, key="sim_tx")
             c6.number_input("Account age (days) · عمر الحساب", key="sim_age", step=10)
             st.toggle("Foreign IP address · عنوان IP أجنبي", key="sim_foreign")
-            submitted = st.form_submit_button("💳  Authorize payment · تفويض الدفع", type="primary", width="stretch")
+            submitted = st.form_submit_button("Authorize payment · تفويض الدفع  →", type="primary", width="stretch")
 
     if submitted:
         row = {ID_COL: "SIM-0001", "Hour_of_Day": int(st.session_state.sim_hour),
@@ -310,88 +740,76 @@ with tabs[0]:
     with right:
         res = st.session_state.get("sim_result")
         if not res:
-            st.markdown('<div class="verdict" style="border:1px dashed #334155; color:#94a3b8; padding:60px 20px">'
-                        '<div style="font-size:3rem">💳</div>Awaiting transaction…<br>'
+            st.markdown('<div class="verdict idle"><div style="font-size:2.4rem">💳</div>Awaiting transaction…<br>'
                         '<span class="ar">بانتظار المعاملة</span></div>', unsafe_allow_html=True)
         else:
             p, row = res["p"], res["row"]
             fraud = p >= THRESHOLD
             if fraud:
-                st.markdown(f'<div class="verdict block"><div style="font-size:2.4rem">⛔</div>'
+                st.markdown(f'<div class="verdict block"><div style="font-size:2rem">⛔</div>'
                             f'<div class="big">BLOCKED</div><div class="ar-big">تم رفض المعاملة – اشتباه احتيال</div>'
                             f'<div class="meta">Suspected fraud · {fmt_iqd(row["Amount_IQD"])} · '
                             f'scored in {res["ms"]:.0f} ms</div></div>', unsafe_allow_html=True)
             else:
-                st.markdown(f'<div class="verdict ok"><div style="font-size:2.4rem">✅</div>'
+                st.markdown(f'<div class="verdict ok"><div style="font-size:2rem">✅</div>'
                             f'<div class="big">APPROVED</div><div class="ar-big">تمت الموافقة على المعاملة</div>'
                             f'<div class="meta">{fmt_iqd(row["Amount_IQD"])} · {row["City"]} · '
                             f'scored in {res["ms"]:.0f} ms</div></div>', unsafe_allow_html=True)
 
             gauge = go.Figure(go.Indicator(
-                mode="gauge+number", value=p * 100, number={"suffix": "%", "font": {"size": 44}},
-                title={"text": "Fraud probability · احتمال الاحتيال", "font": {"size": 15}},
-                gauge={"axis": {"range": [0, 100], "tickcolor": MUTED},
-                       "bar": {"color": RED if fraud else GREEN, "thickness": 0.3},
-                       "bgcolor": "#0f172a", "borderwidth": 0,
-                       "steps": [{"range": [0, THRESHOLD * 100], "color": "rgba(34,197,94,.15)"},
-                                 {"range": [THRESHOLD * 100, 100], "color": "rgba(239,68,68,.15)"}],
-                       "threshold": {"line": {"color": AMBER, "width": 5}, "thickness": 0.9,
+                mode="gauge+number", value=p * 100, number={"suffix": "%", "font": {"size": 40}},
+                title={"text": "Fraud probability · احتمال الاحتيال", "font": {"size": 14}},
+                gauge={"axis": {"range": [0, 100], "tickcolor": P["muted"]},
+                       "bar": {"color": RED if fraud else GREEN, "thickness": 0.28},
+                       "bgcolor": P["card2"], "borderwidth": 0,
+                       "steps": [{"range": [0, THRESHOLD * 100], "color": "rgba(34,197,94,.12)"},
+                                 {"range": [THRESHOLD * 100, 100], "color": "rgba(239,68,68,.12)"}],
+                       "threshold": {"line": {"color": ACCENT, "width": 4}, "thickness": 0.9,
                                      "value": THRESHOLD * 100}}))
-            plot_layout(gauge, h=270, margin=dict(l=30, r=30, t=50, b=0))
+            plot_layout(gauge, h=250)
+            gauge.update_layout(margin=dict(l=30, r=30, t=50, b=0))
             st.plotly_chart(gauge, width="stretch", config={"displayModeBar": False})
-            st.caption(f"Amber marker = decision threshold ({THRESHOLD:.0%}, tuned for best F1).")
-
-            st.markdown("**Risk reasons · أسباب الخطر**")
-            reasons = risk_reasons(row)
-            if not reasons:
-                st.markdown('<div class="reason good">✅ Nothing unusual – amount, distance, velocity and account '
-                            'age all look like a regular customer · لا توجد مؤشرات خطر</div>', unsafe_allow_html=True)
-            for lvl, txt in reasons:
-                st.markdown(f'<div class="reason {lvl}">{txt}</div>', unsafe_allow_html=True)
-            if not fraud and any(lvl == "high" for lvl, _ in reasons):
-                st.caption("Some individual signals are elevated, but the model's combined score stays below the threshold.")
+            st.caption(f"Indigo marker = decision threshold ({THRESHOLD:.0%}, tuned for best F1).")
+            st.markdown('<div class="section-title" style="font-size:.95rem">Risk reasons · أسباب الخطر</div>'
+                        + reasons_html(risk_reasons(row)), unsafe_allow_html=True)
+            if not fraud and any(lvl == "high" for lvl, _ in risk_reasons(row)):
+                st.caption("Some individual signals are elevated, but the combined model score stays below the threshold.")
 
 # =========================================================================== 2. live monitor
-with tabs[1]:
-    st.markdown("#### Live transaction monitor <span class='ar'>· مراقبة المعاملات مباشرة</span>",
+with tabs[2]:
+    st.markdown('<div class="section-title">Live transaction monitor <span class="ar">· مراقبة المعاملات مباشرة</span></div>',
                 unsafe_allow_html=True)
     st.caption("Replays the unseen test set as if transactions were arriving at the gateway in real time.")
     test_raw = load_raw(str(TEST_PATH))
-    cc = st.columns([1.2, 1.2, 1, 1])
+    cc = st.columns([1.2, 1.2, 0.9, 0.9], vertical_alignment="bottom")
     speed = cc[0].slider("Speed (tx / second) · السرعة", 1, 20, 6)
     n_rows = cc[1].slider("Transactions to stream", 10, len(test_raw), min(60, len(test_raw)), step=5)
     shuffle = cc[2].toggle("Shuffle order", value=True)
-    cc[3].write("")
-    start = cc[3].button("▶️ Start · ابدأ", type="primary", width="stretch")
+    start = cc[3].button("▶ Start · ابدأ", type="primary", width="stretch")
 
     counters_ph = st.empty()
-    feed_ph = st.empty()
     alert_ph = st.empty()
+    feed_ph = st.empty()
 
     def render_counters(checked, blocked, approved, volume_blocked):
-        cols = counters_ph.columns(4)
-        for col, (n, label, color) in zip(cols, [
-            (checked, "Checked · تم فحصها", CYAN), (blocked, "Blocked · مرفوضة", RED),
-            (approved, "Approved · مقبولة", GREEN),
-            (f"{volume_blocked / 1e6:,.1f}M", "IQD protected · دينار محمي", AMBER)]):
-            col.markdown(f'<div class="counter"><div class="n" style="color:{color}">{n}</div>'
-                         f'<div class="l">{label}</div></div>', unsafe_allow_html=True)
+        cells = [(checked, "Checked · تم فحصها", P["text"]), (blocked, "Blocked · مرفوضة", RED),
+                 (approved, "Approved · مقبولة", GREEN),
+                 (f"{volume_blocked / 1e6:,.1f}M", "IQD protected · دينار محمي", ACCENT)]
+        counters_ph.markdown(
+            '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:6px 0 10px 0">' +
+            "".join(f'<div class="counter"><div class="n" style="color:{c}">{n}</div><div class="l">{l}</div></div>'
+                    for n, l, c in cells) + "</div>", unsafe_allow_html=True)
 
-    def style_feed(df):
-        def color_status(v):
-            return (f"color:{RED}; font-weight:700" if "BLOCK" in str(v)
-                    else f"color:{GREEN}; font-weight:600")
+    def status_chip(v):
+        return chip("⛔ BLOCKED", "red") if "BLOCK" in v else chip("✅ APPROVED", "green")
 
-        def color_row(r):
-            bg = "background-color: rgba(239,68,68,.14)" if "BLOCK" in r["Status"] else ""
-            return [bg] * len(r)
-        return (df.style.apply(color_row, axis=1).map(color_status, subset=["Status"])
-                .format({"Amount (IQD)": "{:,.0f}", "Fraud prob.": "{:.1%}", "Distance km": "{:,.1f}"},
-                        na_rep="—"))
+    FEED_FMT = {"Amount (IQD)": lambda v: "—" if pd.isna(v) else f"{v:,.0f}",
+                "Distance km": lambda v: "—" if pd.isna(v) else f"{v:,.1f}",
+                "Fraud prob.": prob_bar, "Status": status_chip}
 
     if not start:
         render_counters(0, 0, 0, 0)
-        feed_ph.info("Press **Start** to begin streaming transactions into the gateway. · اضغط ابدأ لبدء البث")
+        feed_ph.info("Press **Start** to begin streaming transactions into the gateway · اضغط ابدأ لبدء البث")
     else:
         stream = test_raw.sample(frac=1, random_state=int(time.time())) if shuffle else test_raw
         stream = stream.head(n_rows).reset_index(drop=True)
@@ -407,20 +825,21 @@ with tabs[1]:
             if is_fraud:
                 blocked += 1
                 vol += 0 if pd.isna(c["Amount_IQD"]) else float(c["Amount_IQD"])
-                st.toast(f"🚨 {r[ID_COL]} blocked – {p:.0%} fraud risk ({c['City']}, "
-                         f"{fmt_iqd(c['Amount_IQD'])})", icon="🚨")
-                alert_ph.error(f"🚨 FRAUD ALERT · تنبيه احتيال — {r[ID_COL]} · {c['Payment_Method']} · "
+                st.toast(f"{r[ID_COL]} blocked – {p:.0%} fraud risk ({c['City']}, {fmt_iqd(c['Amount_IQD'])})",
+                         icon="🚨")
+                alert_ph.error(f"🚨 Fraud alert · تنبيه احتيال — {r[ID_COL]} · {c['Payment_Method']} · "
                                f"{c['City']} · {fmt_iqd(c['Amount_IQD'])} · risk {p:.0%}")
             else:
                 approved += 1
             feed.insert(0, {"Time": time.strftime("%H:%M:%S"), "Transaction": r[ID_COL],
-                            "City": c["City"], "Method": c["Payment_Method"],
-                            "Merchant": c["Merchant_Category"], "Amount (IQD)": c["Amount_IQD"],
-                            "Distance km": c["Distance_From_Home_km"], "Fraud prob.": p,
-                            "Status": "⛔ BLOCKED" if is_fraud else "✅ APPROVED"})
+                            "City": c["City"], "Method": str(c["Payment_Method"]).replace("_", " "),
+                            "Merchant": str(c["Merchant_Category"]).replace("_", " "),
+                            "Amount (IQD)": c["Amount_IQD"], "Distance km": c["Distance_From_Home_km"],
+                            "Fraud prob.": p, "Status": "BLOCKED" if is_fraud else "APPROVED"})
             render_counters(i + 1, blocked, approved, vol)
-            feed_ph.dataframe(style_feed(pd.DataFrame(feed[:15])), width="stretch", hide_index=True,
-                              height=420)
+            feed_ph.markdown(html_table(pd.DataFrame(feed[:12]), FEED_FMT,
+                                        lambda j, rr: ("bad " if rr["Status"] == "BLOCKED" else "") +
+                                        ("new" if j == 0 else "")), unsafe_allow_html=True)
             progress.progress((i + 1) / len(stream), text=f"Streaming… {i + 1}/{len(stream)}")
             time.sleep(1.0 / speed)
         progress.progress(1.0, text=f"Done – {len(stream)} transactions checked, {blocked} blocked.")
@@ -428,8 +847,9 @@ with tabs[1]:
                    f"({blocked / len(stream):.1%}).")
 
 # =========================================================================== 3. batch scoring
-with tabs[2]:
-    st.markdown("#### Batch scoring <span class='ar'>· فحص ملف معاملات</span>", unsafe_allow_html=True)
+with tabs[3]:
+    st.markdown('<div class="section-title">Batch scoring <span class="ar">· فحص ملف معاملات</span></div>',
+                unsafe_allow_html=True)
     up = st.file_uploader("Upload a CSV with the competition columns (defaults to the official test set)",
                           type=["csv"])
     if up is not None:
@@ -454,10 +874,13 @@ with tabs[2]:
                             "Merchant_Category": cleaned["Merchant_Category"],
                             "Amount_IQD": cleaned["Amount_IQD"], "Fraud_Probability": probs,
                             "Is_Fraud": decision})
+        st.markdown(f'<div>{chip(f"📄 {html.escape(src_name)}")}{chip(f"threshold {thr:.2f}", "accent")}</div>',
+                    unsafe_allow_html=True)
         m = st.columns(4)
-        m[0].metric("Rows scored", f"{len(out):,}", help=src_name)
+        m[0].metric("Rows scored", f"{len(out):,}")
         m[1].metric("Flagged as fraud", f"{decision.sum():,}")
-        m[2].metric("Flag rate", f"{decision.mean():.1%}", f"{decision.mean() - metrics['fraud_rate']:+.1%} vs train")
+        m[2].metric("Flag rate", f"{decision.mean():.1%}", f"{decision.mean() - metrics['fraud_rate']:+.1%} vs train",
+                    delta_color="off")
         m[3].metric("Avg. probability", f"{probs.mean():.1%}")
 
         g1, g2 = st.columns([1.6, 1])
@@ -474,19 +897,19 @@ with tabs[2]:
                     "Is_Fraud": st.column_config.CheckboxColumn("Fraud?"),
                 })
         with g2:
-            hist = px.histogram(out, x="Fraud_Probability", nbins=25, color=out["Is_Fraud"].map(
-                {0: "Approved", 1: "Blocked"}), color_discrete_map={"Approved": GREEN, "Blocked": RED},
-                title="Score distribution")
-            hist.add_vline(x=thr, line_dash="dash", line_color=AMBER, annotation_text="threshold")
+            hist = px.histogram(out, x="Fraud_Probability", nbins=25,
+                                color=out["Is_Fraud"].map({0: "Approved", 1: "Blocked"}),
+                                color_discrete_map={"Approved": GREEN, "Blocked": RED}, title="Score distribution")
+            hist.add_vline(x=thr, line_dash="dash", line_color=ACCENT, annotation_text="threshold")
             st.plotly_chart(plot_layout(hist, h=420, legend_title_text=""), width="stretch")
-        sub = out[[ID_COL, "Is_Fraud"]]
-        st.download_button("⬇️ Download submission CSV (Transaction_ID, Is_Fraud)",
-                           sub.to_csv(index=False).encode("utf-8"), file_name="submission_track2.csv",
-                           mime="text/csv", type="primary")
+        st.download_button("⬇ Download submission CSV (Transaction_ID, Is_Fraud)",
+                           out[[ID_COL, "Is_Fraud"]].to_csv(index=False).encode("utf-8"),
+                           file_name="submission_track2.csv", mime="text/csv", type="primary")
 
 # =========================================================================== 4. performance
-with tabs[3]:
-    st.markdown("#### Model performance <span class='ar'>· أداء النموذج</span>", unsafe_allow_html=True)
+with tabs[4]:
+    st.markdown('<div class="section-title">Model performance <span class="ar">· أداء النموذج</span></div>',
+                unsafe_allow_html=True)
     rows = []
     for name, res in metrics["results"].items():
         for split in ("cv", "holdout"):
@@ -497,20 +920,19 @@ with tabs[3]:
     perf = pd.DataFrame(rows)
     wide = perf.pivot_table(index="Model", columns="Split", values=["F1", "Precision", "Recall", "ROC-AUC"])
     wide.columns = [f"{a} · {b.split(' ')[0]}" for a, b in wide.columns]
-    wide = wide.sort_values("F1 · Hold-out", ascending=False)
-
-    def hl_best(s):
-        return ["background-color: rgba(34,211,238,.18); font-weight:700" if i == BEST else "" for i in s.index]
-    st.dataframe(wide.style.format("{:.3f}").apply(hl_best, axis=0), width="stretch")
-    st.caption(f"Highlighted: selected model **{BEST}** (decision threshold {THRESHOLD:.2f}). "
-               "CV = 5-fold stratified out-of-fold on the training split; hold-out = untouched 20 % split.")
+    wide = wide.sort_values(["F1 · Hold-out", "F1 · CV"], ascending=False).reset_index()
+    num_fmt = {c: (lambda v: f"{v:.3f}") for c in wide.columns if c != "Model"}
+    num_fmt["Model"] = lambda v: html.escape(v) + (" " + chip("selected", "accent") if v == BEST else "")
+    st.markdown(html_table(wide, num_fmt, lambda i, r: "hl" if r["Model"] == BEST else ""), unsafe_allow_html=True)
+    st.caption(f"Selected model **{BEST}** (decision threshold {THRESHOLD:.2f}). CV = 5-fold stratified "
+               "out-of-fold on the training split; hold-out = untouched 20 % split.")
 
     p1, p2 = st.columns([1.6, 1])
     with p1:
         long = perf.melt(id_vars=["Model", "Split"], value_vars=["F1", "Precision", "Recall"],
                          var_name="Metric", value_name="Score")
         bar = px.bar(long, x="Model", y="Score", color="Metric", barmode="group", facet_row="Split",
-                     color_discrete_sequence=[CYAN, "#a78bfa", GREEN], title="Candidate models")
+                     color_discrete_sequence=[ACCENT, "#a5a5ff", GREEN], title="Candidate models")
         bar.update_yaxes(range=[min(0.8, long["Score"].min() - 0.02), 1.0])
         bar.for_each_annotation(lambda a: a.update(text=a.text.split("=")[-1]))
         st.plotly_chart(plot_layout(bar, h=520), width="stretch")
@@ -519,20 +941,20 @@ with tabs[3]:
         heat = go.Figure(go.Heatmap(
             z=cm, x=["Pred: Legit", "Pred: Fraud"], y=["Actual: Legit", "Actual: Fraud"],
             text=cm, texttemplate="<b>%{text}</b>", textfont={"size": 26},
-            colorscale=[[0, "#0f172a"], [1, "#0891b2"]], showscale=False))
+            colorscale=[[0, P["card2"]], [1, ACCENT]], showscale=False))
         heat.update_yaxes(autorange="reversed")
-        st.plotly_chart(plot_layout(heat, h=520, title=f"Confusion matrix · hold-out ({BEST})"),
+        st.plotly_chart(plot_layout(heat, h=520, title=f"Confusion matrix · hold-out ({BEST_SHORT})"),
                         width="stretch")
 
     fi = pd.DataFrame(bundle["feature_importance"], columns=["Feature", "Importance"])
     fi["Feature"] = fi["Feature"].str.replace(r"^(num|cat)__", "", regex=True)
     fi = fi.sort_values("Importance", ascending=False).head(15).iloc[::-1]
-    fbar = px.bar(fi, x="Importance", y="Feature", orientation="h", color="Importance",
-                  color_continuous_scale=["#1e3a8a", CYAN], title="Top 15 features · أهم المتغيرات")
-    fbar.update_coloraxes(showscale=False)
+    fbar = px.bar(fi, x="Importance", y="Feature", orientation="h", title="Top 15 features · أهم المتغيرات")
+    fbar.update_traces(marker_color=ACCENT)
     st.plotly_chart(plot_layout(fbar, h=480), width="stretch")
 
-    st.markdown("##### How the data was cleaned · كيف تم تنظيف البيانات")
+    st.markdown('<div class="section-title">How the data was cleaned · كيف تم تنظيف البيانات</div>',
+                unsafe_allow_html=True)
     e1, e2 = st.columns(2)
     e1.markdown(f"""
 - **Text normalisation** – city names unified across spelling, case and Arabic script
@@ -557,25 +979,24 @@ with tabs[3]:
 """)
 
 # =========================================================================== 5. data explorer
-with tabs[4]:
-    st.markdown("#### Data explorer <span class='ar'>· استكشاف البيانات</span>", unsafe_allow_html=True)
+with tabs[5]:
+    st.markdown('<div class="section-title">Data explorer <span class="ar">· استكشاف البيانات</span></div>',
+                unsafe_allow_html=True)
     d = load_train_clean().copy()
     d["Class"] = d[TARGET].map({0: "Legit · سليمة", 1: "Fraud · احتيال"})
-    cmap = {"Legit · سليمة": CYAN, "Fraud · احتيال": RED}
+    cmap = {"Legit · سليمة": ACCENT, "Fraud · احتيال": RED}
     st.caption(f"Training data after cleaning: {len(d)} transactions, {d[TARGET].mean():.1%} fraud.")
 
-    dim = st.radio("Fraud rate by · نسبة الاحتيال حسب", ["City", "Payment_Method", "Merchant_Category",
-                                                         "Device_Type"], horizontal=True,
-                   format_func=lambda s: s.replace("_", " "))
+    dim = st.radio("Fraud rate by · نسبة الاحتيال حسب", ["City", "Payment_Method", "Merchant_Category", "Device_Type"],
+                   horizontal=True, format_func=lambda s: s.replace("_", " "))
     rate = (d.groupby(dim)[TARGET].agg(["mean", "size"]).reset_index()
             .rename(columns={"mean": "Fraud rate", "size": "Transactions"})
             .sort_values("Fraud rate", ascending=False))
-    rbar = px.bar(rate, x=dim, y="Fraud rate", text="Fraud rate", color="Fraud rate",
-                  hover_data=["Transactions"], color_continuous_scale=["#164e63", AMBER, RED])
-    rbar.update_traces(texttemplate="%{text:.0%}", textposition="outside")
+    rbar = px.bar(rate, x=dim, y="Fraud rate", text="Fraud rate", hover_data=["Transactions"])
+    rbar.update_traces(texttemplate="%{text:.0%}", textposition="outside",
+                       marker_color=[RED if v > d[TARGET].mean() * 1.3 else ACCENT for v in rate["Fraud rate"]])
     rbar.update_yaxes(tickformat=".0%")
-    rbar.update_coloraxes(showscale=False)
-    rbar.add_hline(y=d[TARGET].mean(), line_dash="dot", line_color=MUTED, annotation_text="overall")
+    rbar.add_hline(y=d[TARGET].mean(), line_dash="dot", line_color=P["muted"], annotation_text="overall")
     st.plotly_chart(plot_layout(rbar, h=380, title=f"Fraud rate by {dim.replace('_', ' ')}"), width="stretch")
 
     x1, x2 = st.columns(2)
@@ -593,8 +1014,7 @@ with tabs[4]:
         st.plotly_chart(plot_layout(scat, h=420, legend_title_text=""), width="stretch")
 
     with st.expander("Peek at raw (uncleaned) training rows · البيانات الخام"):
-        raw = load_raw(str(TRAIN_PATH))
-        st.dataframe(raw.sample(25, random_state=7), width="stretch", hide_index=True)
+        st.dataframe(load_raw(str(TRAIN_PATH)).sample(25, random_state=7), width="stretch", hide_index=True)
 
-st.markdown(f"<div style='text-align:center;color:#475569;font-size:.8rem;margin-top:24px'>"
-            f"Iraq FinTech Fraud Shield · {BEST} · built with Streamlit</div>", unsafe_allow_html=True)
+st.markdown(f"<div class='disclaimer' style='margin-top:26px'>Iraq FinTech Fraud Shield · {BEST} · "
+            f"built with Streamlit</div>", unsafe_allow_html=True)
