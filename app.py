@@ -96,13 +96,12 @@ li[role="option"]:hover, li[role="option"][aria-selected="true"] {{background: v
 [data-testid="stFileUploaderDropzone"] {{background: var(--card) !important; border: 1px dashed var(--border) !important; border-radius: 16px;}}
 [data-testid="stFileUploaderDropzone"] span, [data-testid="stFileUploaderDropzone"] small {{color: var(--muted) !important;}}
 /* ---- tabs */
-[data-testid="stTabs"] [data-baseweb="tab-list"] {{gap: 4px; background: transparent; border-bottom: 1px solid var(--border);}}
-[data-testid="stTabs"] button[data-baseweb="tab"] {{background: transparent; border-radius: 10px 10px 0 0; padding: 8px 14px;}}
-[data-testid="stTabs"] button[data-baseweb="tab"] p {{color: var(--muted); font-size: .9rem; font-weight: 500;}}
-[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] p {{color: var(--text); font-weight: 600;}}
-[data-testid="stTabs"] button[data-baseweb="tab"]:hover {{background: var(--hover);}}
-[data-baseweb="tab-highlight"] {{background: var(--accent) !important; height: 2px;}}
-[data-baseweb="tab-border"] {{display: none;}}
+[data-testid="stTabs"] [role="tablist"] {{gap: 4px; background: transparent; border-bottom: 1px solid var(--border);}}
+[data-testid="stTab"] {{background: transparent; border-radius: 10px 10px 0 0; padding: 8px 14px;}}
+[data-testid="stTab"] p {{color: var(--muted) !important; font-size: .9rem; font-weight: 500;}}
+[data-testid="stTab"][aria-selected="true"] p {{color: var(--text) !important; font-weight: 600;}}
+[data-testid="stTab"]:hover {{background: var(--hover);}}
+[data-testid="stTab"] .react-aria-SelectionIndicator {{background: var(--accent) !important;}}
 /* ---- buttons */
 .stButton > button, .stDownloadButton > button, [data-testid="stFormSubmitButton"] > button {{
   border-radius: 999px !important; border: 1px solid var(--border) !important; background: var(--card) !important;
@@ -128,6 +127,9 @@ li[role="option"]:hover, li[role="option"][aria-selected="true"] {{background: v
 [data-testid="stDataFrame"] {{border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
   {'' if DARK else 'filter: invert(.94) hue-rotate(180deg);'}}}
 [data-testid="stProgress"] > div > div > div {{background: var(--border);}}
+[data-testid="stCheckbox"] label:not([data-selected="true"]) > div:first-of-type {{background: var(--border) !important;}}
+[data-testid="stTabsScrollRight"], [data-testid="stTabsScrollLeft"] {{background: var(--bg) !important; color: var(--muted) !important;}}
+[data-testid="stTooltipIcon"] button {{color: var(--muted) !important;}}
 /* ---- chat composer */
 [data-testid="stChatInput"] {{background: var(--card) !important; border: 1px solid var(--border) !important;
   border-radius: 20px !important; box-shadow: 0 6px 24px rgba(0,0,0,.12); padding: 6px 6px 6px 10px;}}
@@ -624,12 +626,12 @@ for col, (label, value, sub) in zip(k, kpis):
 st.write("")
 
 tabs = st.tabs([
-    "✨ Fraud Assistant · المساعد",
-    "💳 Payment Gateway · فحص معاملة",
-    "📡 Live Monitor · مراقبة مباشرة",
-    "📦 Batch Scoring · فحص دفعة",
-    "📈 Model Performance · أداء النموذج",
-    "🔎 Data Explorer · استكشاف البيانات",
+    "✨ Assistant · المساعد",
+    "💳 Gateway · فحص معاملة",
+    "📡 Live · مراقبة",
+    "📦 Batch · دفعة",
+    "📈 Performance · الأداء",
+    "🔎 Data · البيانات",
 ])
 
 # =========================================================================== 0. chat assistant

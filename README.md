@@ -121,6 +121,7 @@ All of them match the fraud profile: amounts of 0.8–4.8M IQD (or invalid amoun
 
 `streamlit run app.py` opens a fintech-style dashboard:
 
+0. **Fraud Assistant (chat):** ask `check TXN-5611` or describe a transaction in plain English/Arabic to get a verdict with reasons. Light/dark theme toggle.
 1. **Payment Gateway Simulator:** enter a transaction like a checkout terminal and get an instant
    APPROVED / BLOCKED decision, a fraud-probability gauge, and readable risk reasons.
 2. **Live Transaction Monitor:** streams the test transactions one by one with live counters and fraud alerts.
@@ -128,7 +129,9 @@ All of them match the fraud profile: amounts of 0.8–4.8M IQD (or invalid amoun
 4. **Model Performance:** model comparison, confusion matrix, feature importance, and the cleaning steps.
 5. **Data Explorer:** interactive EDA charts.
 
-![simulator](assets/ui_simulator.png)
+| Dark | Light |
+|---|---|
+| ![dark](assets/ui_chat_dark.png) | ![light](assets/ui_chat_light.png) |
 
 ---
 *Ministry of Youth & Sports – Scientific Care Dept. · University of Baghdad – College of AI · AI Hackathon 2026*
