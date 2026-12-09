@@ -1,5 +1,6 @@
 # 🛡️ Iraq FinTech Fraud Shield — الكشف الذكي عن الاحتيال في الدفع الإلكتروني
-
+## OUR Team:
+## Jafer Nouri \ Abdulla Yasar \ Salih Hamid \ Ayman Fadhil 
 **AI Hackathon Baghdad 2026 · Track 2 (FinTech & Digital Security) · Imbalanced classification**
 
 A machine-learning system that flags fraudulent electronic-payment transactions in Iraq
@@ -135,3 +136,4 @@ All of them match the fraud profile: amounts of 0.8–4.8M IQD (or invalid amoun
 
 ---
 *Ministry of Youth & Sports – Scientific Care Dept. · University of Baghdad – College of AI · AI Hackathon 2026*
+
